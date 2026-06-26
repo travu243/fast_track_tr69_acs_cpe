@@ -1,0 +1,158 @@
+#!/bin/sh
+
+. /lib/functions.sh
+
+LOG_TAG="travu-wifi-select"
+RADIO=""
+RADIO_NAME=""
+CONNECTED=0
+
+log() {
+	logger -t "$LOG_TAG" "$*"
+}
+
+find_radio() {
+	[ -s /etc/config/wireless ] || wifi config >/dev/null 2>&1 || true
+	RADIO="$(uci show wireless 2>/dev/null | sed -n 's/^\(wireless\.radio[0-9][0-9]*\)=wifi-device/\1/p' | head -n1)"
+	[ -n "$RADIO" ] || return 1
+	RADIO_NAME="${RADIO#wireless.}"
+	return 0
+}
+
+current_ssid() {
+	local iface
+	for iface in $(iw dev 2>/dev/null | awk '$1 == "Interface" { print $2 }'); do
+		iw dev "$iface" link 2>/dev/null | sed -n 's/^[[:space:]]*SSID: //p' | head -n1
+	done | head -n1
+}
+
+profile_matches_current() {
+	local section="$1"
+	local ssid disabled
+	config_get_bool disabled "$section" disabled 0
+	[ "$disabled" = "1" ] && return 1
+	config_get ssid "$section" ssid
+	[ -n "$ssid" ] && [ "$ssid" = "$CURRENT_SSID" ]
+}
+
+check_current_profile() {
+	[ "$MATCHED" = "1" ] && return
+	if profile_matches_current "$1"; then
+		MATCHED=1
+	fi
+}
+
+current_is_managed() {
+	CURRENT_SSID="$(current_ssid)"
+	[ -n "$CURRENT_SSID" ] || return 1
+	MATCHED=0
+	config_foreach check_current_profile profile
+	[ "$MATCHED" = "1" ]
+}
+
+apply_profile() {
+	local ssid="$1"
+	local encryption="$2"
+	local key="$3"
+	local country="$4"
+	local band="$5"
+
+	uci -q set "$RADIO.disabled=0"
+	[ -n "$country" ] && uci -q set "$RADIO.country=$country"
+	[ -n "$band" ] && uci -q set "$RADIO.band=$band"
+	uci -q set "$RADIO.channel=auto"
+
+	uci -q delete wireless.travu_sta
+	uci set wireless.travu_sta='wifi-iface'
+	uci set wireless.travu_sta.device="$RADIO_NAME"
+	uci set wireless.travu_sta.mode='sta'
+	uci set wireless.travu_sta.network='wwan'
+	uci set wireless.travu_sta.ssid="$ssid"
+	uci set wireless.travu_sta.encryption="$encryption"
+	[ -n "$key" ] && uci set wireless.travu_sta.key="$key"
+	uci set wireless.travu_sta.disabled='0'
+	uci commit wireless
+	wifi reload >/dev/null 2>&1 || wifi >/dev/null 2>&1 || true
+}
+
+wait_for_ssid() {
+	local ssid="$1"
+	local timeout="$2"
+	local waited=0
+
+	while [ "$waited" -lt "$timeout" ]; do
+		[ "$(current_ssid)" = "$ssid" ] && return 0
+		sleep 2
+		waited=$((waited + 2))
+	done
+
+	return 1
+}
+
+try_profile() {
+	local section="$1"
+	local ssid encryption key disabled timeout country band
+
+	[ "$CONNECTED" = "1" ] && return
+	config_get_bool disabled "$section" disabled 0
+	[ "$disabled" = "1" ] && return
+	config_get ssid "$section" ssid
+	[ -n "$ssid" ] || return
+	config_get encryption "$section" encryption "psk2"
+	config_get key "$section" key ""
+	config_get timeout main connect_timeout 20
+	config_get country main country "VN"
+	config_get band main band "2g"
+
+	log "trying SSID '$ssid'"
+	apply_profile "$ssid" "$encryption" "$key" "$country" "$band"
+	if wait_for_ssid "$ssid" "$timeout"; then
+		log "connected to SSID '$ssid'"
+		CONNECTED=1
+	else
+		log "SSID '$ssid' not connected within ${timeout}s"
+	fi
+}
+
+select_once() {
+	local enabled
+	config_load travu_wifi
+	config_get_bool enabled main enabled 1
+	[ "$enabled" = "1" ] || return 0
+	find_radio || {
+		log "no WiFi radio found"
+		return 1
+	}
+	if current_is_managed; then
+		return 0
+	fi
+	CONNECTED=0
+	config_foreach try_profile profile
+	[ "$CONNECTED" = "1" ]
+}
+
+daemon() {
+	local interval enabled
+	while true; do
+		config_load travu_wifi
+		config_get_bool enabled main enabled 1
+		config_get interval main interval 30
+		if [ "$enabled" = "1" ]; then
+			select_once >/dev/null 2>&1 || true
+		fi
+		sleep "$interval"
+	done
+}
+
+case "$1" in
+	daemon)
+		daemon
+		;;
+	once|"")
+		select_once
+		;;
+	*)
+		echo "Usage: $0 [once|daemon]" >&2
+		exit 1
+		;;
+esac

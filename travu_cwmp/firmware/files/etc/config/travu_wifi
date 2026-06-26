@@ -1,0 +1,21 @@
+config global 'main'
+	option enabled '0'
+	option interval '30'
+	option connect_timeout '20'
+	option country 'US'
+	option band '2g'
+
+config profile 'profile1'
+	option ssid 'CHANGE_ME_SSID_1'
+	option encryption 'psk2'
+	option key 'CHANGE_ME_PASSWORD_1'
+
+config profile 'profile2'
+	option ssid 'CHANGE_ME_SSID_2'
+	option encryption 'psk2'
+	option key 'CHANGE_ME_PASSWORD_2'
+
+config profile 'profile3'
+	option ssid 'CHANGE_ME_SSID_3'
+	option encryption 'psk2'
+	option key 'CHANGE_ME_PASSWORD_3'

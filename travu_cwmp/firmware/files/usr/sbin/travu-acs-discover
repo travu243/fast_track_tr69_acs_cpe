@@ -1,0 +1,172 @@
+#!/bin/sh
+
+. /lib/functions.sh
+
+LOG_TAG="travu-acs-discover"
+QUICK_HOSTS=""
+
+log() {
+	logger -t "$LOG_TAG" "$*"
+}
+
+append_quick_host() {
+	append QUICK_HOSTS "$1"
+}
+
+load_settings() {
+	config_load travu_acs_discover
+	config_get_bool ENABLED main enabled 1
+	config_get INTERVAL main interval 120
+	config_get CONNECT_TIMEOUT main connect_timeout 1
+	config_get MAX_TIME main max_time 2
+	config_get NBI_HTTP_PORT main nbi_http_port 7557
+	config_get CWMP_HTTP_PORT main cwmp_http_port 7547
+	config_get CWMP_HTTPS_PORT main cwmp_https_port 7548
+	config_get TRANSPORT main transport https
+	QUICK_HOSTS=""
+	config_list_foreach main quick_host append_quick_host
+}
+
+extract_host() {
+	echo "$1" | sed -n 's#^[A-Za-z][A-Za-z0-9+.-]*://\([^/:]*\).*#\1#p'
+}
+
+current_acs_host() {
+	local url
+	url="$(uci -q get omdw_cwmpd.main.acs_url_https 2>/dev/null)"
+	[ -n "$url" ] || url="$(uci -q get omdw_cwmpd.main.acs_url_http 2>/dev/null)"
+	extract_host "$url"
+}
+
+current_ipv4() {
+	ip -4 route get 1.1.1.1 2>/dev/null |
+		awk '{for(i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}'
+}
+
+current_iface() {
+	ip -4 route get 1.1.1.1 2>/dev/null |
+		awk '{for(i=1;i<=NF;i++) if ($i=="dev") {print $(i+1); exit}}'
+}
+
+network_base24() {
+	local iface cidr ipaddr prefix
+	iface="$(current_iface)"
+	[ -n "$iface" ] || return 1
+	cidr="$(ip -4 addr show dev "$iface" 2>/dev/null | awk '/inet / {print $2; exit}')"
+	[ -n "$cidr" ] || return 1
+	ipaddr="${cidr%/*}"
+	prefix="${cidr#*/}"
+	[ "$prefix" = "24" ] || return 1
+	echo "$ipaddr" | awk -F. '{print $1"."$2"."$3}'
+}
+
+probe_ip() {
+	local ip="$1"
+	local first
+	first="$(curl -fsS --connect-timeout "$CONNECT_TIMEOUT" --max-time "$MAX_TIME" \
+		"http://$ip:$NBI_HTTP_PORT/devices" 2>/dev/null | head -c 1)"
+	[ "$first" = "[" ]
+}
+
+set_param_value() {
+	local path="$1"
+	local value="$2"
+	local section
+	section="$(uci -q show omdw_cwmpd 2>/dev/null |
+		sed -n "s#^\(omdw_cwmpd\.@parameter\[[0-9][0-9]*\]\)\.path='$path'\$#\1#p" |
+		head -n1)"
+	[ -n "$section" ] || return 0
+	uci -q set "$section.value=$value"
+}
+
+apply_acs_ip() {
+	local ip="$1"
+	local http_url="http://$ip:$CWMP_HTTP_PORT/"
+	local https_url="https://$ip:$CWMP_HTTPS_PORT/"
+	local active_url="$https_url"
+	local current
+
+	[ "$TRANSPORT" = "http" ] && active_url="$http_url"
+	current="$(uci -q get omdw_cwmpd.main.acs_url_https 2>/dev/null)"
+	if [ "$current" = "$https_url" ]; then
+		return 0
+	fi
+
+	log "updating ACS URL to $active_url"
+	uci -q set omdw_cwmpd.main.acs_url_http="$http_url"
+	uci -q set omdw_cwmpd.main.acs_url_https="$https_url"
+	uci -q set omdw_cwmpd.main.acs_transport="$TRANSPORT"
+	set_param_value "Device.ManagementServer.URL" "$active_url"
+	set_param_value "Device.X_TRAVU.TransportMode" "$TRANSPORT"
+	uci commit omdw_cwmpd
+	/etc/init.d/transformer restart >/dev/null 2>&1 || true
+	/etc/init.d/tr69d restart >/dev/null 2>&1 || true
+}
+
+try_candidate() {
+	local ip="$1"
+	local own="$2"
+	[ -n "$ip" ] || return 1
+	[ "$ip" = "$own" ] && return 1
+	if probe_ip "$ip"; then
+		log "found GenieACS NBI at $ip:$NBI_HTTP_PORT"
+		apply_acs_ip "$ip"
+		return 0
+	fi
+	return 1
+}
+
+discover_once() {
+	local own current base host ip
+
+	load_settings
+	[ "$ENABLED" = "1" ] || return 0
+
+	own="$(current_ipv4)"
+	[ -n "$own" ] || return 1
+
+	current="$(current_acs_host)"
+	case "$current" in
+		[0-9]*.[0-9]*.[0-9]*.[0-9]*)
+			try_candidate "$current" "$own" && return 0
+			;;
+	esac
+
+	base="$(network_base24)" || {
+		log "cannot derive a /24 network from current route"
+		return 1
+	}
+
+	for host in $QUICK_HOSTS; do
+		try_candidate "$base.$host" "$own" && return 0
+	done
+
+	for host in $(seq 1 254); do
+		ip="$base.$host"
+		try_candidate "$ip" "$own" && return 0
+	done
+
+	log "no GenieACS NBI found on $base.0/24"
+	return 1
+}
+
+daemon() {
+	while true; do
+		discover_once >/dev/null 2>&1 || true
+		load_settings
+		sleep "$INTERVAL"
+	done
+}
+
+case "$1" in
+	daemon)
+		daemon
+		;;
+	once|"")
+		discover_once
+		;;
+	*)
+		echo "Usage: $0 [once|daemon]" >&2
+		exit 1
+		;;
+esac

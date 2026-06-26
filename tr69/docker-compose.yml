@@ -1,0 +1,57 @@
+name: tr69-genieacs
+
+services:
+  acs:
+    build:
+      context: .
+      args:
+        GENIEACS_VERSION: ${GENIEACS_VERSION:-1.2.16}
+    image: local/genieacs-tr069-all-in-one:${GENIEACS_VERSION:-1.2.16}
+    restart: unless-stopped
+    environment:
+      GENIEACS_MONGODB_CONNECTION_URL: mongodb://127.0.0.1:27017/genieacs
+      GENIEACS_UI_JWT_SECRET: ${GENIEACS_UI_JWT_SECRET:-local-dev-secret-change-before-real-use-0123456789abcdef}
+      GENIEACS_SSL_CERT: /certs/genieacs.crt
+      GENIEACS_SSL_KEY: /certs/genieacs.key
+      GENIEACS_CERT_EXTRA_SAN: ${GENIEACS_CERT_EXTRA_SAN:-}
+      GENIEACS_UI_HTTP_PORT: 3000
+      GENIEACS_UI_HTTPS_PORT: 3443
+      GENIEACS_UI_SSL_CERT: /certs/genieacs.crt
+      GENIEACS_UI_SSL_KEY: /certs/genieacs.key
+      GENIEACS_CWMP_HTTP_PORT: 7547
+      GENIEACS_CWMP_HTTPS_PORT: 7548
+      GENIEACS_CWMP_SSL_CERT: /certs/genieacs.crt
+      GENIEACS_CWMP_SSL_KEY: /certs/genieacs.key
+      GENIEACS_NBI_HTTP_PORT: 7557
+      GENIEACS_NBI_HTTPS_PORT: 7558
+      GENIEACS_NBI_SSL_CERT: /certs/genieacs.crt
+      GENIEACS_NBI_SSL_KEY: /certs/genieacs.key
+      GENIEACS_FS_HTTP_PORT: 7567
+      GENIEACS_FS_HTTPS_PORT: 7568
+      GENIEACS_FS_SSL_CERT: /certs/genieacs.crt
+      GENIEACS_FS_SSL_KEY: /certs/genieacs.key
+      GENIEACS_CWMP_WORKER_PROCESSES: 1
+      GENIEACS_NBI_WORKER_PROCESSES: 1
+      GENIEACS_FS_WORKER_PROCESSES: 1
+      GENIEACS_UI_WORKER_PROCESSES: 1
+      GENIEACS_EXT_DIR: /opt/genieacs/ext
+      GENIEACS_FS_URL_PREFIX: ${GENIEACS_FS_URL_PREFIX:-http://localhost:7567/}
+      GENIEACS_DEBUG_FILE: /var/log/genieacs/genieacs-debug.yaml
+      GENIEACS_DEBUG_FORMAT: yaml
+      NODE_OPTIONS: --enable-source-maps
+    volumes:
+      - acs-data:/data/db
+      - ./certs:/certs
+      - ./ext:/opt/genieacs/ext
+    ports:
+      - "3000:3000" # GenieACS UI over HTTP
+      - "3443:3443" # GenieACS UI over HTTPS with the generated self-signed cert
+      - "7547:7547" # CWMP / TR-069 ACS endpoint over HTTP
+      - "7548:7548" # CWMP / TR-069 ACS endpoint over HTTPS
+      - "7557:7557" # NBI REST API over HTTP
+      - "7558:7558" # NBI REST API over HTTPS
+      - "7567:7567" # File server over HTTP
+      - "7568:7568" # File server over HTTPS
+
+volumes:
+  acs-data:

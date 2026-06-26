@@ -1,0 +1,16 @@
+#!/bin/sh
+
+if [ "$#" -lt 1 ]; then
+  echo "usage: trs Device.Path=value"
+  exit 2
+fi
+
+case "$1" in
+  Device.*|Device.*=*) ;;
+  *)
+    echo "usage: trs Device.Path=value"
+    exit 2
+    ;;
+esac
+
+exec /usr/sbin/transformer set "$@"

@@ -1,0 +1,13 @@
+#!/bin/sh
+
+query="${1:-Device.}"
+
+case "$query" in
+  Device|Device.*) ;;
+  *)
+    echo "usage: trg Device.[path]"
+    exit 2
+    ;;
+esac
+
+exec /usr/sbin/transformer get "$query"

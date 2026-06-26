@@ -1,0 +1,6 @@
+certs/
+logs/
+*.pcap
+*.pcapng
+node_modules/
+.git/

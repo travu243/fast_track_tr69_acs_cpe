@@ -1,0 +1,1 @@
+Assigment: Deploy a GenieACS (TR-069 ACS server) in a local environment, access the management GUI over HTTP/HTTPS, and enable secure communication by generating or configuring an SSL/TLS certificate.

@@ -1,0 +1,11 @@
+#!/bin/sh
+
+/etc/init.d/dropbear enable >/dev/null 2>&1 || true
+/etc/init.d/firewall enable >/dev/null 2>&1 || true
+/etc/init.d/travu-wifi-select enable >/dev/null 2>&1 || true
+/etc/init.d/travu-acs-discover enable >/dev/null 2>&1 || true
+/etc/init.d/transformer enable >/dev/null 2>&1 || true
+/etc/init.d/tr69d enable >/dev/null 2>&1 || true
+/etc/init.d/connreqd enable >/dev/null 2>&1 || true
+
+exit 0

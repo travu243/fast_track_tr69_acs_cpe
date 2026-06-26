@@ -1,0 +1,16 @@
+#!/bin/sh
+
+[ -s /etc/config/wireless ] || wifi config
+
+radio="$(uci show wireless 2>/dev/null | sed -n 's/^\(wireless\.radio[0-9][0-9]*\)=wifi-device/\1/p' | head -n1)"
+[ -n "$radio" ] || exit 0
+radio_name="${radio#wireless.}"
+
+uci -q set "$radio.disabled=0"
+uci -q set "$radio.country=VN"
+uci -q set "$radio.band=2g"
+uci -q set "$radio.channel=auto"
+
+/usr/sbin/travu-wifi-select once >/dev/null 2>&1 || true
+
+exit 0
